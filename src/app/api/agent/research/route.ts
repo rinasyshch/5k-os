@@ -209,7 +209,6 @@ ${JSON.stringify(unique, null, 2)}`
     confidence: (l.confidence as string) ?? 'Medium',
     status: 'pending',
     source: 'agent',
-    category: (l.category as string) ?? 'brand_design',
     verified_at: new Date().toISOString(),
   }))
 
