@@ -128,9 +128,41 @@ For each result you find, return:
 Return ONLY valid JSON array (15-20 items):
 [{"company":"...","source_url":"https://...","evidence_quote":"...","potential_service":"...","next_step":"...","confidence":"High"}]`
 
-  if (chat_id) await sendMessage(chat_id, '🔍 Ищу реальные объявления через Google (Gemini)...')
+  if (chat_id) await sendMessage(chat_id, '🔍 Ищу реальные объявления...')
 
-  const geminiRaw = await Promise.allSettled([askGemini(geminiPrompt)])
+  // Claude fallback: real company URLs + real platform search URLs only
+  const claudeFallbackSystem = `You help a freelance brand designer from Korea find specific client leads.
+Services: brand identity $700-1200, packaging $400-800, landing page $500-1000, UGC video $75-200.
+
+CRITICAL URL RULES — only 2 types of URLs allowed:
+1. Official company/brand website (e.g. revurge.com, launchlab.studio, startupcpg.com)
+2. Platform search URL with specific query params that returns real results, e.g.:
+   - https://www.upwork.com/nx/search/jobs/?q=packaging+designer&sort=recency
+   - https://www.upwork.com/nx/search/jobs/?q=ugc+creator+video&sort=recency
+   - https://www.upwork.com/nx/search/jobs/?q=landing+page+designer&sort=recency
+   - https://collabstr.com/find-ugc-creators
+   - https://www.kickstarter.com/discover/categories/food/small%20batch?sort=newest
+   - https://wefunder.com/explore?category=consumer-goods
+   - https://backerkit.com/c/feeds/coming_soon?category=food
+
+NEVER invent: specific job posting URLs, /in/person-name LinkedIn profiles, /campaigns/xyz, /projects/abc
+
+For each lead include:
+- company: specific brand name (not "packaging designer on Upwork")
+- source_url: one of the 2 allowed URL types above
+- evidence_quote: why they need help (from your knowledge of this company/platform)
+- potential_service: specific service + price
+- next_step: exact URL to visit + first message to send
+- confidence: High / Medium
+
+Return 15-20 leads as valid JSON array only.`
+
+  const claudeFallbackUser = `Date: ${today}. Focus: ${autoFocus}. Find specific companies that need brand design, web, or UGC services. For venture studios and known CPG platforms, use their official URLs. For job platforms (Upwork, Collabstr, Kickstarter), use search URLs with specific query params.`
+
+  const [geminiRaw, claudeFallbackRaw] = await Promise.allSettled([
+    askGemini(geminiPrompt),
+    askClaude(claudeFallbackSystem, claudeFallbackUser),
+  ])
 
   // Parse results
   function parseLeads(raw: string): Record<string, unknown>[] {
@@ -143,11 +175,15 @@ Return ONLY valid JSON array (15-20 items):
     }
   }
 
-  const geminiLeads = geminiRaw[0].status === 'fulfilled' ? parseLeads(geminiRaw[0].value) : []
+  const geminiLeads = geminiRaw.status === 'fulfilled' ? parseLeads(geminiRaw.value) : []
+  const claudeLeads = claudeFallbackRaw.status === 'fulfilled' ? parseLeads(claudeFallbackRaw.value) : []
+
+  // Gemini results take priority (real Google search), Claude fills the rest
+  const allLeads = [...geminiLeads, ...claudeLeads]
 
   // Deduplicate by company name
   const seen = new Set<string>()
-  const unique = geminiLeads.filter(l => {
+  const unique = allLeads.filter(l => {
     const key = (l.company as string ?? '').toLowerCase().trim()
     if (!key || seen.has(key)) return false
     seen.add(key)
@@ -155,7 +191,7 @@ Return ONLY valid JSON array (15-20 items):
   })
 
   if (unique.length === 0) {
-    const rawGemini = geminiRaw[0].status === 'fulfilled' ? geminiRaw[0].value.slice(0, 500) : String((geminiRaw[0] as PromiseRejectedResult).reason)
+    const rawGemini = geminiRaw.status === 'fulfilled' ? geminiRaw.value.slice(0, 500) : String((geminiRaw as PromiseRejectedResult).reason)
     if (chat_id) await sendMessage(chat_id, '❌ Не удалось найти лиды. Попробуй позже.')
     return NextResponse.json({ found: 0, debug_gemini_raw: rawGemini })
   }
@@ -214,7 +250,7 @@ ${JSON.stringify(unique, null, 2)}`
     agent: 'research-dual',
     status: 'success',
     proposals_created: finalLeads.length,
-    notes: `Gemini: ${geminiLeads.length}, after dedup+synthesis: ${finalLeads.length}`,
+    notes: `Gemini: ${geminiLeads.length}, Claude: ${claudeLeads.length}, after dedup+synthesis: ${finalLeads.length}`,
   })
 
   if (chat_id) {
