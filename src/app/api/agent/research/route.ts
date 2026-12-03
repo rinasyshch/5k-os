@@ -100,41 +100,56 @@ export async function POST(req: NextRequest) {
     ? focusHint
     : focusAreas[dayOfWeek % focusAreas.length]
 
+  const today = new Date().toISOString().split('T')[0]
+
+  // Gemini uses Google Search — ask for SPECIFIC live listings
   const geminiPrompt = `
 ${PROFILE}
 
-Сегодня: ${new Date().toISOString().split('T')[0]}
-Используй Google Search чтобы найти реальные свежие возможности.
-ФОКУС СЕГОДНЯ: ${autoFocus}
+Сегодня: ${today}
+Используй google_search чтобы найти КОНКРЕТНЫЕ активные объявления/листинги прямо сейчас.
+ФОКУС: ${autoFocus}
 
-Обязательно ищи на конкретных источниках из стратегии (backerkit, kickstarter, startupcpg, collabstr, upwork, beautyindependent, bevnet, LinkedIn и т.д.)
+ВАЖНО: ищи именно конкретные объявления, а не просто сайты платформ.
+Примеры хороших запросов для поиска:
+- site:upwork.com/jobs "packaging designer" OR "brand designer" posted:week
+- site:kickstarter.com/projects "packaging" launched:2024 OR 2025
+- site:collabstr.com "ugc creator" campaign open
+- site:wefunder.com "consumer goods" OR "food" OR "beauty" 2026
+- "brand designer needed" site:linkedin.com/jobs
+- backerkit.com coming soon food beverage 2026
+- beautyindependent.com "new brand" OR "launches" 2026
+- bevnet.com "new brand" launch 2026
+- startupcpg.com "looking for" OR "hiring" designer
+- upwork.com "landing page" "small business" posted this week
 
-Найди 5-8 конкретных возможностей. Для каждой укажи:
-- company: название компании/проекта/бренда или имя клиента
-- source_url: реальная ссылка где ты это нашёл (не выдумывай!)
-- evidence_quote: цитата ≤25 слов с этой страницы подтверждающая потребность
-- why_needs: почему им нужна помощь прямо сейчас
-- potential_service: какую услугу предложить и примерная цена
-- next_step: конкретное первое действие (куда написать, что сказать)
-- confidence: High/Medium (Low — не включай)
-- category: brand_design / web / ugc
+Для каждой найденной возможности укажи:
+- company: конкретное имя компании/бренда/клиента (не название платформы)
+- source_url: ПРЯМАЯ ссылка на конкретное объявление/профиль/страницу (не главная платформы)
+- evidence_quote: точная цитата из объявления ≤20 слов
+- why_needs: почему им нужна помощь прямо сейчас (1-2 предложения)
+- potential_service: какую услугу предложить и цена
+- next_step: куда написать и первая фраза сообщения
+- confidence: High / Medium
 
-Отвечай ТОЛЬКО валидным JSON массивом:
-[{"company":"...","source_url":"...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High","category":"brand_design"}]
+Найди 12-15 возможностей. Отвечай ТОЛЬКО JSON:
+[{"company":"...","source_url":"https://...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High"}]
 `
 
+  // Claude searches with its knowledge — specific companies/brands right now
   const claudeSystem = `${PROFILE}
 
-Ты агент по поиску клиентов. Ищи реальные актуальные лиды.
-ФОКУС СЕГОДНЯ: ${autoFocus}
+Ты агент поиска клиентов. Ищи КОНКРЕТНЫЕ компании и объявления, не платформы.
+ФОКУС: ${autoFocus}
 
-Используй знания о конкретных платформах из профиля — называй реальные компании, бренды, профили на Upwork/Collabstr/Kickstarter которые соответствуют критериям.
-Не выдумывай несуществующие компании — лучше назови реальный тип лида с конкретным источником для поиска.
+Правило: source_url должен вести на конкретную страницу компании, профиль founder, или объявление — не на главную платформы.
+Если не знаешь точный URL конкретного объявления, дай URL профиля компании в LinkedIn или их сайт.
+Не придумывай URL — лучше дай реальный URL компании.
 
-Найди 5-8 конкретных возможностей. Отвечай ТОЛЬКО валидным JSON массивом:
-[{"company":"...","source_url":"...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High","category":"brand_design"}]`
+Найди 12-15 конкретных возможностей. Только JSON:
+[{"company":"...","source_url":"https://...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High"}]`
 
-  const claudeUser = `Найди актуальные возможности. Дата: ${new Date().toISOString().split('T')[0]}. Фокус: ${autoFocus}. Называй конкретные компании, бренды, профили с реальными ссылками на источники.`
+  const claudeUser = `Дата: ${today}. Фокус: ${autoFocus}. Найди конкретные компании и бренды которые прямо сейчас могут нуждаться в услугах. Для каждой дай прямую ссылку на их сайт или LinkedIn профиль.`
 
   if (chat_id) await sendMessage(chat_id, '🔍 Запускаю двойной поиск (Gemini + Claude)...')
 
@@ -174,13 +189,15 @@ ${PROFILE}
 
   // Claude synthesizes and scores the combined list
   const synthesisSystem = `${PROFILE}
-Ты анализируешь список потенциальных лидов и выбираешь лучшие.
-Критерии: реальная компания, платёжеспособность, соответствие услугам, доступность для контакта.
+Ты проверяешь и улучшаешь список лидов найденных агентами.
+Правила:
+- Убирай дубликаты по смыслу (одна компания под разными именами)
+- Убирай лиды где source_url ведёт на главную платформы (upwork.com, collabstr.com) без конкретного объявления — исключение если это реальный сайт компании
+- Оставляй до 20 лучших, отсортируй по confidence (High первыми)
+- Улучши next_step — он должен быть максимально конкретным: куда именно написать + первая фраза
 Отвечай ТОЛЬКО валидным JSON массивом.`
 
-  const synthesisUser = `Вот ${unique.length} найденных возможностей (из двух агентов).
-Оцени каждую, убери слабые (confidence=Low без явной причины), улучши описание.
-Верни финальный список в том же JSON формате:
+  const synthesisUser = `Вот ${unique.length} возможностей от двух агентов. Проверь, улучши next_step, убери дубликаты и лиды без конкретного URL. Верни лучшие 20 в том же JSON формате:
 ${JSON.stringify(unique, null, 2)}`
 
   let finalLeads = unique
@@ -229,17 +246,24 @@ ${JSON.stringify(unique, null, 2)}`
 
   if (chat_id) {
     const high = finalLeads.filter(l => l.confidence === 'High').length
-    const categoryEmoji: Record<string, string> = { brand_design: '🎨', web: '🌐', ugc: '📹' }
 
-    const lines = finalLeads.slice(0, 6).map((l, i) => {
-      const emoji = categoryEmoji[(l.category as string) ?? ''] ?? '🔍'
-      const url = l.source_url ? `\n   🔗 ${l.source_url}` : ''
-      return `${i + 1}. ${emoji} <b>${l.company}</b>\n   ${l.potential_service}\n   👉 ${l.next_step}${url}`
-    }).join('\n\n')
-
+    // Header message
     await sendMessage(chat_id,
-      `✅ <b>Найдено ${finalLeads.length} лидов</b> (${high} High)\n\n${lines}\n\n→ Все в трекере: Opportunities`
+      `🔍 <b>Лиды на ${today}</b> — ${finalLeads.length} шт (${high} High)\n─────────────────`
     )
+
+    // Send leads in chunks of 5 to avoid Telegram message length limit
+    const chunkSize = 5
+    for (let i = 0; i < finalLeads.length; i += chunkSize) {
+      const chunk = finalLeads.slice(i, i + chunkSize)
+      const lines = chunk.map((l, idx) => {
+        const num = i + idx + 1
+        const badge = l.confidence === 'High' ? '🟢' : '🟡'
+        const url = l.source_url ? `\n🔗 <a href="${l.source_url}">${l.source_url.replace(/^https?:\/\//, '').slice(0, 60)}</a>` : ''
+        return `${badge} <b>${num}. ${l.company}</b>\n💼 ${l.potential_service}\n👉 ${l.next_step}${url}`
+      }).join('\n\n')
+      await sendMessage(chat_id, lines)
+    }
   }
 
   return NextResponse.json({ found: finalLeads.length, leads: finalLeads })
