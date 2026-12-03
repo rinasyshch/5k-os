@@ -155,8 +155,9 @@ Return ONLY valid JSON array (15-20 items):
   })
 
   if (unique.length === 0) {
+    const rawGemini = geminiRaw[0].status === 'fulfilled' ? geminiRaw[0].value.slice(0, 500) : String((geminiRaw[0] as PromiseRejectedResult).reason)
     if (chat_id) await sendMessage(chat_id, '❌ Не удалось найти лиды. Попробуй позже.')
-    return NextResponse.json({ found: 0 })
+    return NextResponse.json({ found: 0, debug_gemini_raw: rawGemini })
   }
 
   // Claude synthesizes and scores the combined list
