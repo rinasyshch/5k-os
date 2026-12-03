@@ -259,7 +259,8 @@ ${JSON.stringify(unique, null, 2)}`
       const lines = chunk.map((l, idx) => {
         const num = i + idx + 1
         const badge = l.confidence === 'High' ? '🟢' : '🟡'
-        const url = l.source_url ? `\n🔗 <a href="${l.source_url}">${l.source_url.replace(/^https?:\/\//, '').slice(0, 60)}</a>` : ''
+        const rawUrl = String(l.source_url ?? '')
+        const url = rawUrl ? `\n🔗 <a href="${rawUrl}">${rawUrl.replace(/^https?:\/\//, '').slice(0, 60)}</a>` : ''
         return `${badge} <b>${num}. ${l.company}</b>\n💼 ${l.potential_service}\n👉 ${l.next_step}${url}`
       }).join('\n\n')
       await sendMessage(chat_id, lines)
