@@ -191,9 +191,8 @@ Return 15-20 leads as valid JSON array only.`
   })
 
   if (unique.length === 0) {
-    const rawGemini = geminiRaw.status === 'fulfilled' ? geminiRaw.value.slice(0, 500) : String((geminiRaw as PromiseRejectedResult).reason)
     if (chat_id) await sendMessage(chat_id, '❌ Не удалось найти лиды. Попробуй позже.')
-    return NextResponse.json({ found: 0, debug_gemini_raw: rawGemini })
+    return NextResponse.json({ found: 0 })
   }
 
   // Claude synthesizes and scores the combined list
