@@ -102,61 +102,48 @@ export async function POST(req: NextRequest) {
 
   const today = new Date().toISOString().split('T')[0]
 
-  // Gemini uses Google Search — ask for SPECIFIC live listings
+  // ONLY Gemini searches — it has real Google Search tool and returns real URLs
+  // Claude does NOT generate leads (it hallucinates URLs from training data)
   const geminiPrompt = `
 ${PROFILE}
 
 Сегодня: ${today}
-Используй google_search чтобы найти КОНКРЕТНЫЕ активные объявления/листинги прямо сейчас.
+Используй google_search чтобы найти КОНКРЕТНЫЕ активные объявления прямо сейчас.
 ФОКУС: ${autoFocus}
 
-ВАЖНО: ищи именно конкретные объявления, а не просто сайты платформ.
-Примеры хороших запросов для поиска:
-- site:upwork.com/jobs "packaging designer" OR "brand designer" posted:week
-- site:kickstarter.com/projects "packaging" launched:2024 OR 2025
-- site:collabstr.com "ugc creator" campaign open
-- site:wefunder.com "consumer goods" OR "food" OR "beauty" 2026
-- "brand designer needed" site:linkedin.com/jobs
-- backerkit.com coming soon food beverage 2026
-- beautyindependent.com "new brand" OR "launches" 2026
-- bevnet.com "new brand" launch 2026
-- startupcpg.com "looking for" OR "hiring" designer
-- upwork.com "landing page" "small business" posted this week
+Выполни несколько поисковых запросов, например:
+- site:upwork.com/jobs "packaging designer" OR "brand identity"
+- site:upwork.com/jobs "ugc creator" OR "ugc video"
+- site:upwork.com/jobs "landing page" OR "website designer"
+- site:kickstarter.com/projects food OR beverage 2026
+- site:backerkit.com coming soon food
+- site:wefunder.com consumer food OR beauty 2026
+- site:collabstr.com ugc campaign 2026
+- site:beautyindependent.com "new brand" 2026
+- site:bevnet.com "launches" 2026
+- "brand designer" OR "packaging designer" site:linkedin.com/jobs
 
-Для каждой найденной возможности укажи:
-- company: конкретное имя компании/бренда/клиента (не название платформы)
-- source_url: ПРЯМАЯ ссылка на конкретное объявление/профиль/страницу (не главная платформы)
-- evidence_quote: точная цитата из объявления ≤20 слов
-- why_needs: почему им нужна помощь прямо сейчас (1-2 предложения)
+ВАЖНО:
+- source_url должна быть реальной ссылкой которую ты нашёл через поиск — НИКОГДА не выдумывай URL
+- Если поиск не нашёл конкретную страницу — не включай этот лид вообще
+- evidence_quote — точная цитата из найденной страницы
+
+Для каждого найденного объявления:
+- company: название компании/бренда из объявления
+- source_url: ТОЧНАЯ ссылка которую вернул Google (проверенная)
+- evidence_quote: цитата ≤20 слов из этой страницы
+- why_needs: почему им нужна помощь
 - potential_service: какую услугу предложить и цена
-- next_step: куда написать и первая фраза сообщения
+- next_step: куда писать и первая фраза
 - confidence: High / Medium
 
-Найди 12-15 возможностей. Отвечай ТОЛЬКО JSON:
+Найди 15-20 реальных объявлений. Отвечай ТОЛЬКО JSON:
 [{"company":"...","source_url":"https://...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High"}]
 `
 
-  // Claude searches with its knowledge — specific companies/brands right now
-  const claudeSystem = `${PROFILE}
+  if (chat_id) await sendMessage(chat_id, '🔍 Ищу реальные объявления через Google (Gemini)...')
 
-Ты агент поиска клиентов. Ищи КОНКРЕТНЫЕ компании и объявления, не платформы.
-ФОКУС: ${autoFocus}
-
-Правило: source_url должен вести на конкретную страницу компании, профиль founder, или объявление — не на главную платформы.
-Если не знаешь точный URL конкретного объявления, дай URL профиля компании в LinkedIn или их сайт.
-Не придумывай URL — лучше дай реальный URL компании.
-
-Найди 12-15 конкретных возможностей. Только JSON:
-[{"company":"...","source_url":"https://...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High"}]`
-
-  const claudeUser = `Дата: ${today}. Фокус: ${autoFocus}. Найди конкретные компании и бренды которые прямо сейчас могут нуждаться в услугах. Для каждой дай прямую ссылку на их сайт или LinkedIn профиль.`
-
-  if (chat_id) await sendMessage(chat_id, '🔍 Запускаю двойной поиск (Gemini + Claude)...')
-
-  const [geminiRaw, claudeRaw] = await Promise.allSettled([
-    askGemini(geminiPrompt),
-    askClaude(claudeSystem, claudeUser),
-  ])
+  const geminiRaw = await Promise.allSettled([askGemini(geminiPrompt)])
 
   // Parse results
   function parseLeads(raw: string): Record<string, unknown>[] {
@@ -169,13 +156,11 @@ ${PROFILE}
     }
   }
 
-  const geminiLeads = geminiRaw.status === 'fulfilled' ? parseLeads(geminiRaw.value) : []
-  const claudeLeads = claudeRaw.status === 'fulfilled' ? parseLeads(claudeRaw.value) : []
+  const geminiLeads = geminiRaw[0].status === 'fulfilled' ? parseLeads(geminiRaw[0].value) : []
 
-  // Combine and deduplicate by company name
-  const allLeads = [...geminiLeads, ...claudeLeads]
+  // Deduplicate by company name
   const seen = new Set<string>()
-  const unique = allLeads.filter(l => {
+  const unique = geminiLeads.filter(l => {
     const key = (l.company as string ?? '').toLowerCase().trim()
     if (!key || seen.has(key)) return false
     seen.add(key)
@@ -241,7 +226,7 @@ ${JSON.stringify(unique, null, 2)}`
     agent: 'research-dual',
     status: 'success',
     proposals_created: finalLeads.length,
-    notes: `Gemini: ${geminiLeads.length}, Claude: ${claudeLeads.length}, after dedup+synthesis: ${finalLeads.length}`,
+    notes: `Gemini: ${geminiLeads.length}, after dedup+synthesis: ${finalLeads.length}`,
   })
 
   if (chat_id) {
