@@ -104,42 +104,29 @@ export async function POST(req: NextRequest) {
 
   // ONLY Gemini searches — it has real Google Search tool and returns real URLs
   // Claude does NOT generate leads (it hallucinates URLs from training data)
-  const geminiPrompt = `
-${PROFILE}
+  const geminiPrompt = `You help a freelance brand designer from Korea find real client leads today (${today}).
 
-Сегодня: ${today}
-Используй google_search чтобы найти КОНКРЕТНЫЕ активные объявления прямо сейчас.
-ФОКУС: ${autoFocus}
+Services: brand identity $700-1200, packaging $400-800, landing page $500-1000, UGC video $75-200.
 
-Выполни несколько поисковых запросов, например:
-- site:upwork.com/jobs "packaging designer" OR "brand identity"
-- site:upwork.com/jobs "ugc creator" OR "ugc video"
-- site:upwork.com/jobs "landing page" OR "website designer"
-- site:kickstarter.com/projects food OR beverage 2026
-- site:backerkit.com coming soon food
-- site:wefunder.com consumer food OR beauty 2026
-- site:collabstr.com ugc campaign 2026
-- site:beautyindependent.com "new brand" 2026
-- site:bevnet.com "launches" 2026
-- "brand designer" OR "packaging designer" site:linkedin.com/jobs
+Use google_search to find REAL current job postings and opportunities. Search for:
+1. site:upwork.com/jobs "packaging designer" OR "brand identity" OR "brand designer"
+2. site:upwork.com/jobs "ugc creator" OR "ugc video" posted this week
+3. site:upwork.com/jobs "landing page" small business
+4. site:kickstarter.com food OR beverage OR beauty 2026
+5. site:wefunder.com "consumer" OR "food" OR "beauty" 2026
+6. site:beautyindependent.com 2026 new brand launch
+7. site:bevnet.com launch 2026
 
-ВАЖНО:
-- source_url должна быть реальной ссылкой которую ты нашёл через поиск — НИКОГДА не выдумывай URL
-- Если поиск не нашёл конкретную страницу — не включай этот лид вообще
-- evidence_quote — точная цитата из найденной страницы
+For each result you find, return:
+- company: brand/company name from the posting
+- source_url: the EXACT URL Google returned (do not make up URLs)
+- evidence_quote: exact quote ≤15 words from that page
+- potential_service: what to offer and price
+- next_step: exactly where to apply/message and opening line
+- confidence: High or Medium
 
-Для каждого найденного объявления:
-- company: название компании/бренда из объявления
-- source_url: ТОЧНАЯ ссылка которую вернул Google (проверенная)
-- evidence_quote: цитата ≤20 слов из этой страницы
-- why_needs: почему им нужна помощь
-- potential_service: какую услугу предложить и цена
-- next_step: куда писать и первая фраза
-- confidence: High / Medium
-
-Найди 15-20 реальных объявлений. Отвечай ТОЛЬКО JSON:
-[{"company":"...","source_url":"https://...","evidence_quote":"...","why_needs":"...","potential_service":"...","next_step":"...","confidence":"High"}]
-`
+Return ONLY valid JSON array (15-20 items):
+[{"company":"...","source_url":"https://...","evidence_quote":"...","potential_service":"...","next_step":"...","confidence":"High"}]`
 
   if (chat_id) await sendMessage(chat_id, '🔍 Ищу реальные объявления через Google (Gemini)...')
 
@@ -173,16 +160,16 @@ ${PROFILE}
   }
 
   // Claude synthesizes and scores the combined list
-  const synthesisSystem = `${PROFILE}
-Ты проверяешь и улучшаешь список лидов найденных агентами.
-Правила:
-- Убирай дубликаты по смыслу (одна компания под разными именами)
-- Убирай лиды где source_url ведёт на главную платформы (upwork.com, collabstr.com) без конкретного объявления — исключение если это реальный сайт компании
-- Оставляй до 20 лучших, отсортируй по confidence (High первыми)
-- Улучши next_step — он должен быть максимально конкретным: куда именно написать + первая фраза
-Отвечай ТОЛЬКО валидным JSON массивом.`
+  const synthesisSystem = `You are filtering and improving a list of freelance leads for a brand designer from Korea.
+Rules:
+- Remove obvious duplicates (same company different name)
+- Keep up to 20 best leads, sort by confidence (High first)
+- Improve next_step to be maximally specific: exact URL to apply + opening message line
+- Keep source_url exactly as given — do not change or invent URLs
+- Add why_needs field if missing (1 sentence why they need help now)
+Reply ONLY with valid JSON array.`
 
-  const synthesisUser = `Вот ${unique.length} возможностей от двух агентов. Проверь, улучши next_step, убери дубликаты и лиды без конкретного URL. Верни лучшие 20 в том же JSON формате:
+  const synthesisUser = `Here are ${unique.length} leads found by Gemini (real Google search results). Clean up duplicates, improve next_step specificity, sort High confidence first. Keep all source_urls unchanged. Return up to 20 best in same JSON format:
 ${JSON.stringify(unique, null, 2)}`
 
   let finalLeads = unique
